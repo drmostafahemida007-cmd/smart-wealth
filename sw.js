@@ -1,14 +1,14 @@
-/* SMART WEALTH — service worker: التطبيق يشتغل أوفلاين */
-var CACHE = 'smartwealth-v1';
+/* SMART WEALTH — service worker: التطبيق يشتغل أوفلاين، وبيجيب أي تحديث جديد على طول */
+var CACHE = 'smartwealth-v3';
 var ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './parser.js',
-  './app.js',
-  './views.js',
-  './sheets.js',
-  './ui.js',
+  './styles.css?v=2',
+  './parser.js?v=2',
+  './app.js?v=2',
+  './views.js?v=2',
+  './sheets.js?v=2',
+  './ui.js?v=2',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -33,30 +33,20 @@ self.addEventListener('fetch', function (e) {
   var url = new URL(req.url);
   if (url.origin !== location.origin) return;
 
-  if (req.mode === 'navigate') {
-    e.respondWith(
-      fetch(req).then(function (res) {
-        var copy = res.clone();
-        caches.open(CACHE).then(function (c) { c.put('./index.html', copy); });
-        return res;
-      }).catch(function () {
-        return caches.match('./index.html').then(function (r) { return r || caches.match('./'); });
-      })
-    );
-    return;
-  }
-
-  // stale-while-revalidate: بيعرض المحفوظ فورًا وبيحدّثه في الخلفية
+  // الشبكة الأول (عشان أي تعديل يوصل فورًا)، والكاش لو مفيش نت
   e.respondWith(
-    caches.match(req).then(function (hit) {
-      var net = fetch(req).then(function (res) {
-        if (res && res.status === 200) {
-          var copy = res.clone();
-          caches.open(CACHE).then(function (c) { c.put(req, copy); });
-        }
-        return res;
-      }).catch(function () { return hit; });
-      return hit || net;
+    fetch(req).then(function (res) {
+      if (res && res.status === 200) {
+        var copy = res.clone();
+        caches.open(CACHE).then(function (c) { c.put(req, copy); });
+      }
+      return res;
+    }).catch(function () {
+      return caches.match(req).then(function (hit) {
+        if (hit) return hit;
+        if (req.mode === 'navigate') return caches.match('./index.html');
+        return new Response('', { status: 504, statusText: 'offline' });
+      });
     })
   );
 });

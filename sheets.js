@@ -51,20 +51,109 @@
     return 'سجّل ' + S().fmt(amt) + ' ج.م' + (c ? ' · ' + c.name : '');
   }
 
+  /* ---------------- الصوت جوه نافذة التسجيل ---------------- */
+  function voiceBlockHtml() {
+    var v = (window.SWSpeech && window.SWSpeech.status) ? window.SWSpeech.status() : { mode: 'noapi', app: '' };
+    if (v.mode === 'ok') {
+      return '<div class="mic-wrap"><button class="mic" id="recMic" data-act="mic" aria-label="ابدأ الكلام">' +
+        '<svg class="ico"><use href="#i-mic"/></svg></button>' +
+        '<div class="mic-hint" id="recMicHint">اضغط واتكلم — «دفعت ١٥٠ بنزين»</div>' +
+        '<button class="link-btn vn-type" data-act="type-instead">أو اكتبها بإيدك</button></div>';
+    }
+    return voiceNoteHtml(v.mode, v.app);
+  }
+
+  function voiceNoteHtml(mode, app) {
+    var S_ = S();
+    var head = '', body = '', retry = false;
+    if (mode === 'inapp') {
+      head = 'افتح اللينك في Chrome عشان تستخدم الصوت';
+      body = 'المايك مش شغال جوه التطبيق اللي فتحت منه اللينك' + (app ? ' (' + app + ')' : '') +
+        '. انسخ العنوان اللي تحت وافتحه في Chrome، أو اكتب العملية بإيدك من هنا — كل حاجة تانية شغالة عادي.';
+    } else if (mode === 'noapi') {
+      head = 'المتصفح اللي فاتح بيه مش بيدعم التسجيل بالصوت';
+      body = 'اكتب العملية بإيدك — المبلغ والتصنيف والحفظ كلهم شغالين عادي.';
+    } else if (mode === 'insecure') {
+      head = 'التسجيل بالصوت محتاج اللينك يفتح على https';
+      body = 'افتح نفس اللينك على https، أو اكتب العملية بإيدك من هنا.';
+    } else if (mode === 'denied') {
+      head = 'المايك مقفول للتطبيق ده';
+      body = 'اسمح بالمايك من علامة القفل جنب العنوان، أو افتح اللينك في Chrome. وبرضه تقدر تكتب العملية بإيدك من هنا.';
+      retry = true;
+    } else if (mode === 'audio-capture') {
+      head = 'مفيش مايك متاح على الجهاز';
+      body = 'لو المايك مشغول بتطبيق تاني اقفله وجرب تاني، أو اكتب العملية بإيدك.';
+      retry = true;
+    } else if (mode === 'audio-busy') {
+      head = 'المايك مشغول بتطبيق تاني';
+      body = 'اقفل التطبيق التاني وجرب تاني، أو اكتب العملية بإيدك.';
+      retry = true;
+    } else if (mode === 'network') {
+      head = 'التسجيل بالصوت محتاج إنترنت';
+      body = 'شغّل النت وجرب تاني، أو اكتب العملية بإيدك.';
+      retry = true;
+    } else if (mode === 'lang') {
+      head = 'المتصفح مش عارف يفهم عربي في التسجيل';
+      body = 'جرّب تفتح اللينك في Chrome، أو اكتب العملية بإيدك من هنا.';
+    } else {
+      head = 'التسجيل بالصوت مش شغال دلوقتي';
+      body = 'اكتب العملية بإيدك — المبلغ والتصنيف والحفظ كلهم شغالين.';
+      retry = true;
+    }
+
+    var h = '<div class="voice-note"><div class="vn-head"><span class="vn-ico">' +
+      '<svg class="ico"><use href="#i-mic"/></svg></span>' +
+      '<div class="vn-txt"><h3>' + S_.esc(head) + '</h3><p>' + S_.esc(body) + '</p></div></div>';
+
+    if (mode === 'inapp') {
+      h += '<div class="vn-url" id="vnUrl" dir="ltr">' + S_.esc(location.href) + '</div>';
+    }
+
+    h += '<div class="vn-actions">' +
+      '<button class="btn btn-sm btn-primary" data-act="type-instead">اكتبها بإيدك</button>' +
+      (mode === 'inapp' ? '<button class="btn btn-sm" data-act="copy-link">انسخ اللينك</button>' : '') +
+      (retry ? '<button class="btn btn-sm" data-act="mic">جرّب المايك تاني</button>' : '') +
+      '</div></div>';
+    return h;
+  }
+
+  function textLabel() {
+    var v = (window.SWSpeech && window.SWSpeech.status) ? window.SWSpeech.status() : { mode: 'noapi' };
+    return v.mode === 'ok' ? 'اللي قلته — عدّله بإيدك لو محتاج' : 'اكتب اللي حصل';
+  }
+
+  function syncLabel() {
+    var lb = document.getElementById('recTextLabel');
+    if (lb) lb.textContent = document.getElementById('recMic') ? 'اللي قلته — عدّله بإيدك لو محتاج' : 'اكتب اللي حصل';
+  }
+
+  function refreshVoice() {
+    var el = document.getElementById('recVoice');
+    if (el) el.innerHTML = voiceBlockHtml();
+    syncLabel();
+  }
+
+  function voiceFailed(code) {
+    var el = document.getElementById('recVoice');
+    if (!el) return;
+    var mode = code;
+    if (code === 'not-allowed' || code === 'service-not-allowed') {
+      var st = (window.SWSpeech && window.SWSpeech.status) ? window.SWSpeech.status().mode : 'denied';
+      mode = (st === 'inapp') ? 'inapp' : 'denied';
+    }
+    el.innerHTML = voiceNoteHtml(mode);
+    syncLabel();
+  }
+
   function recHtml() {
     var S_ = S();
     var isEdit = !!rec.id;
-    var speech = window.SWSpeech && window.SWSpeech.supported();
     var h = sheetHead(isEdit ? 'عدّل العملية' : 'سجّل عملية');
     h += '<div class="sheet-body">';
 
-    if (speech) {
-      h += '<div class="mic-wrap"><button class="mic" id="recMic" data-act="mic" aria-label="ابدأ الكلام">' +
-        '<svg class="ico"><use href="#i-mic"/></svg></button>' +
-        '<div class="mic-hint" id="recMicHint">اضغط واتكلم — «دفعت ١٥٠ بنزين»</div></div>';
-    }
+    h += '<div id="recVoice">' + voiceBlockHtml() + '</div>';
 
-    h += '<div class="field"><label for="recText">' + (speech ? 'اللي قلته — عدّله بإيدك لو محتاج' : 'اكتب اللي حصل') + '</label>' +
+    h += '<div class="field"><label for="recText" id="recTextLabel">' + textLabel() + '</label>' +
       '<textarea class="textarea" id="recText" data-role="text" rows="2" placeholder="مثال: دفعت ١٥٠ بنزين">' + S_.esc(rec.text) + '</textarea>' +
       '<div id="recHint">' + recHintHtml() + '</div></div>';
 
@@ -151,7 +240,10 @@
     }
     if (window.SWSpeech) window.SWSpeech.resetVoice();
     S_.openSheet(recHtml());
-    if (window.SWSpeech) window.SWSpeech.autoStart();
+    if (window.SWSpeech) {
+      window.SWSpeech.probe(function () { refreshVoice(); });
+      window.SWSpeech.autoStart();
+    }
   }
 
   function saveTx() {
@@ -346,6 +438,7 @@
     get catDraft() { return catDraft; }, set catDraft(v) { catDraft = v; },
     get goalDraft() { return goalDraft; }, set goalDraft(v) { goalDraft = v; },
     parseAmount: parseAmount, onTextChange: onTextChange, refreshRec: refreshRec, uid: uid,
+    voiceFailed: voiceFailed, refreshVoice: refreshVoice, voiceBlockHtml: voiceBlockHtml,
     reopen: function () { if (rec) S().openSheet(recHtml()); }
   };
 })();

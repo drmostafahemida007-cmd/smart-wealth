@@ -42,13 +42,19 @@
         '<button class="btn btn-sm btn-primary" data-act="add">سجّل</button></div>';
     }
 
+    var voiceOk = !!(window.SWSpeech && window.SWSpeech.status && window.SWSpeech.status().mode === 'ok');
     if (all.length === 0) {
-      h += '<section class="card"><div class="empty-hero"><div class="em"><svg class="ico" style="width:36px;height:36px;color:var(--primary)"><use href="#i-mic"/></svg></div>' +
+      h += '<section class="card"><div class="empty-hero"><div class="em"><svg class="ico" style="width:36px;height:36px;color:var(--primary)"><use href="#' + (voiceOk ? 'i-mic' : 'i-plus') + '"/></svg></div>' +
         '<h3>ابدأ بأول عملية</h3>' +
-        '<p>اضغط الزرار، قول «دفعت ١٥٠ بنزين»، شوف النص، صححه لو محتاج، ووافق. خلاص.</p></div>' +
+        '<p>' + (voiceOk
+          ? 'اضغط الزرار، قول «دفعت ١٥٠ بنزين»، شوف النص، صححه لو محتاج، ووافق. خلاص.'
+          : 'اضغط الزرار، اكتب «دفعت ١٥٠ بنزين»، شوف المبلغ والتصنيف، ووافق. خلاص.') + '</p></div>' +
         '<div class="row" style="margin-top:14px">' +
-        '<button class="btn btn-primary" data-act="add">سجّل بالصوت</button>' +
-        '<button class="btn" data-act="add-manual">سجّل بإيدك</button></div>' +
+        (voiceOk
+          ? '<button class="btn btn-primary" data-act="add">سجّل بالصوت</button>' +
+            '<button class="btn" data-act="add-manual">سجّل بإيدك</button>'
+          : '<button class="btn btn-primary" data-act="add-manual">سجّل عملية</button>') +
+        '</div>' +
         '<div class="chips" style="margin-top:12px;justify-content:center">' +
         '<button class="chip" data-act="example" data-text="دفعت ١٥٠ بنزين">جرّب: دفعت ١٥٠ بنزين</button>' +
         '<button class="chip" data-act="example" data-text="قهوة ٤٠">جرّب: قهوة ٤٠</button></div>' +

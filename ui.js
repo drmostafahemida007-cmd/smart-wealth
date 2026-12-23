@@ -6,10 +6,64 @@
 
   /* ---------------- الصوت ---------------- */
   var Speech = (function () {
-    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    // تطبيقات بتفتح اللينك جوه متصفحها الداخلي، والمايك فيها مقفول غالبًا
+    var INAPP = [
+      [/FBAN|FBAV|FB_IAB|FBIOS|FB4A/i, 'فيسبوك'],
+      [/Instagram/i, 'إنستجرام'],
+      [/WhatsApp/i, 'واتساب'],
+      [/Messenger/i, 'ماسنجر'],
+      [/TikTok|musical_ly|BytedanceWebview/i, 'تيك توك'],
+      [/Telegram/i, 'تيليجرام'],
+      [/Snapchat/i, 'سناب شات'],
+      [/LinkedInApp/i, 'لينكدإن'],
+      [/Line\//i, 'لاين'],
+      [/Twitter/i, 'تويتر']
+    ];
+    // لغات التسجيل بالترتيب: مصري ← عربي ← لغة الجهاز
+    var LANGS = ['ar-EG', 'ar', ''];
+    var langIdx = 0, permState = null;
     var recog = null, listening = false, base = '', usedVoice = false;
+    var sessionStarted = false, confirmed = false;
 
-    function supported() { return !!SR; }
+    function ctor() {
+      return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+    }
+
+    function detect() {
+      var ua = navigator.userAgent || '';
+      for (var i = 0; i < INAPP.length; i++) {
+        if (INAPP[i][0].test(ua)) return { mode: 'inapp', app: INAPP[i][1] };
+      }
+      // WebView أندرويد عام من غير اسم التطبيق
+      if (/Android/i.test(ua) && /;\s*wv\)/i.test(ua)) return { mode: 'inapp', app: '' };
+      // آيفون/آيباد جوه تطبيق: المتصفحات الحقيقية بتحط CriOS/FxiOS/EdgiOS، والتطبيقات لأ
+      if (/iPhone|iPad|iPod/i.test(ua) && !/Safari\//i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua)) {
+        return { mode: 'inapp', app: '' };
+      }
+      if (!window.isSecureContext) return { mode: 'insecure', app: '' };
+      if (!ctor()) return { mode: 'noapi', app: '' };
+      return { mode: 'ok', app: '' };
+    }
+
+    function status() {
+      var d = detect();
+      if (d.mode !== 'ok') return d;
+      if (confirmed) return d;
+      if (permState === 'denied') return { mode: 'denied', app: '' };
+      return d;
+    }
+
+    // بنسأل المتصفح عن إذن المايك عشان نعرف نعرض الرسالة الصح قبل ما يدوس
+    function probe(cb) {
+      cb = cb || function () {};
+      try {
+        if (!navigator.permissions || !navigator.permissions.query) return cb(status());
+        navigator.permissions.query({ name: 'microphone' }).then(function (p) {
+          if (p && p.state) permState = p.state;
+          cb(status());
+        }).catch(function () { cb(status()); });
+      } catch (e) { cb(status()); }
+    }
 
     function setUI(on) {
       var mic = document.getElementById('recMic');
@@ -21,52 +75,100 @@
       if (hint) hint.textContent = on ? 'بسمعك… اتكلم' : 'اضغط واتكلم — «دفعت ١٥٠ بنزين»';
     }
 
-    function start() {
-      if (!SR || listening) return;
-      var r = Sh().rec;
-      if (!r) return;
-      try {
-        recog = new SR();
-        recog.lang = 'ar-EG';
-        recog.interimResults = true;
-        recog.continuous = false;
-        recog.maxAlternatives = 1;
-        base = (r.text || '').trim();
-        listening = true;
-        setUI(true);
+    function fail(code) {
+      listening = false;
+      setUI(false);
+      if (code === 'not-allowed' || code === 'service-not-allowed') permState = 'denied';
+      if (window.SWSheets && window.SWSheets.voiceFailed) window.SWSheets.voiceFailed(code);
+    }
 
-        recog.onresult = function (ev) {
-          var interim = '', final = '';
-          for (var i = ev.resultIndex; i < ev.results.length; i++) {
-            var res = ev.results[i];
-            if (res.isFinal) final += res[0].transcript;
-            else interim += res[0].transcript;
+    // طلب إذن المايك بشكل صريح — كده لو اترفض بنقدر نقول له يعمل إيه
+    function requestPerm(cb) {
+      if (permState === 'granted') return cb(true);
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return cb(true);
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+        try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+        permState = 'granted';
+        cb(true);
+      }).catch(function (err) {
+        var n = (err && err.name) || '';
+        if (n === 'NotAllowedError' || n === 'SecurityError') { permState = 'denied'; fail('not-allowed'); }
+        else if (n === 'NotFoundError' || n === 'DevicesNotFoundError' || n === 'OverconstrainedError') fail('audio-capture');
+        else if (n === 'NotReadableError' || n === 'AbortError') fail('audio-busy');
+        else fail('not-allowed');
+        cb(false);
+      });
+    }
+
+    function start() {
+      if (listening) return;
+      sessionStarted = true;
+      var r = window.SWSheets && window.SWSheets.rec;
+      if (!r) return;
+      var C = ctor();
+      if (!C) { fail('noapi'); return; }
+
+      requestPerm(function (ok) {
+        if (!ok) return;
+        var lang = LANGS[langIdx];
+        try {
+          recog = new C();
+          if (lang) recog.lang = lang;
+          recog.interimResults = true;
+          recog.continuous = false;
+          recog.maxAlternatives = 1;
+          base = (r.text || '').trim();
+          listening = true;
+          setUI(true);
+
+          recog.onresult = function (ev) {
+            var interim = '', final = '';
+            for (var i = ev.resultIndex; i < ev.results.length; i++) {
+              var res = ev.results[i];
+              if (res.isFinal) final += res[0].transcript;
+              else interim += res[0].transcript;
+            }
+            var ta = document.getElementById('recText');
+            if (ta) ta.value = (base ? base + ' ' : '') + (final || interim);
+            if (final) {
+              usedVoice = true;
+              if (window.SWSheets && window.SWSheets.onTextChange) {
+                window.SWSheets.onTextChange(((base ? base + ' ' : '') + final).trim());
+              }
+            }
+          };
+
+          recog.onerror = function (ev) {
+            var code = (ev && ev.error) || 'unknown';
+            listening = false;
+            setUI(false);
+            if (code === 'aborted') return;
+            // اللغة مش مدعومة: نجرب اللي بعدها بدل ما نسكت
+            if (code === 'language-not-supported' || code === 'bad-grammar') {
+              if (langIdx < LANGS.length - 1) {
+                langIdx++;
+                setTimeout(start, 80);
+                return;
+              }
+              fail('lang');
+              return;
+            }
+            if (code === 'no-speech') { S().toast('مسمعتش حاجة — جرّب تاني'); return; }
+            fail(code);
+          };
+
+          recog.onend = function () { listening = false; setUI(false); };
+          recog.start();
+          // المايك اشتغل فعلًا: نشيل تنبيه العطل لو كان معروض
+          confirmed = true;
+          if (document.querySelector('.voice-note') && window.SWSheets && window.SWSheets.refreshVoice) {
+            window.SWSheets.refreshVoice();
+            setUI(true);
           }
-          var ta = document.getElementById('recText');
-          if (ta) ta.value = (base ? base + ' ' : '') + (final || interim);
-          if (final) {
-            usedVoice = true;
-            Sh().onTextChange(((base ? base + ' ' : '') + final).trim());
-          }
-        };
-        recog.onerror = function (ev) {
-          listening = false;
-          setUI(false);
-          if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
-            S().toast('لازم تسمح للمتصفح بالمايك');
-          } else if (ev.error === 'no-speech') {
-            S().toast('مسمعتش حاجة — جرّب تاني');
-          } else if (ev.error === 'network') {
-            S().toast('المساعد الصوتي محتاج إنترنت. اكتب بإيدك.');
-          }
-        };
-        recog.onend = function () { listening = false; setUI(false); };
-        recog.start();
-      } catch (e) {
-        listening = false;
-        setUI(false);
-        S().toast('المايك مش شغال — اكتب بإيدك');
-      }
+        } catch (e) {
+          fail('start');
+        }
+      });
     }
 
     function stop() {
@@ -76,20 +178,23 @@
     }
 
     function autoStart() {
-      if (!SR) return;
+      if (sessionStarted || status().mode !== 'ok') return;
       try {
         if (!navigator.permissions || !navigator.permissions.query) return;
         navigator.permissions.query({ name: 'microphone' }).then(function (p) {
-          if (p.state === 'granted') start();
+          if (p && p.state) permState = p.state;
+          if (p && p.state === 'granted') start();
         }).catch(function () {});
       } catch (e) {}
     }
 
     return {
-      supported: supported, start: start, stop: stop, autoStart: autoStart,
+      status: status, probe: probe,
+      supported: function () { return !!ctor(); },
+      start: start, stop: stop, autoStart: autoStart,
       get listening() { return listening; },
       get usedVoice() { return usedVoice; },
-      resetVoice: function () { usedVoice = false; }
+      resetVoice: function () { usedVoice = false; sessionStarted = false; }
     };
   })();
   window.SWSpeech = Speech;
@@ -164,6 +269,23 @@
       case 'edit-tx': Sh().openRecord(el.getAttribute('data-id')); break;
       case 'close': S_.closeSheet(); break;
       case 'mic': if (Speech.listening) Speech.stop(); else Speech.start(); break;
+      case 'type-instead': {
+        var ta0 = document.getElementById('recText');
+        if (ta0) { ta0.focus(); try { ta0.setSelectionRange(ta0.value.length, ta0.value.length); } catch (e) {} }
+        break;
+      }
+      case 'copy-link': {
+        var link = location.href;
+        var copied = function () { S_.toast('اتنسخ ✓ — افتحه في Chrome'); };
+        var manual = function () {
+          var n = document.getElementById('vnUrl');
+          if (n && window.getSelection) { var r = document.createRange(); r.selectNodeContents(n); var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+          S_.toast('اللينك متحدد — انسخه بإيدك');
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(copied).catch(manual);
+        else manual();
+        break;
+      }
       case 'type':
         Sh().rec.type = el.getAttribute('data-type');
         Sh().rec.typeTouched = true;
@@ -333,7 +455,11 @@
       if ((S().state.settings.theme || 'auto') === 'auto') applyTheme();
     });
     document.getElementById('btnSettings').addEventListener('click', function () { Sh().openSettings(); });
-    document.getElementById('btnAdd').addEventListener('click', function () { Sh().openRecord(null); });
+    var fab = document.getElementById('btnAdd');
+    if (fab && window.SWSpeech && window.SWSpeech.status().mode !== 'ok') {
+      fab.innerHTML = '<svg class="ico"><use href="#i-plus"/></svg><span class="fab-label">سجّل</span>';
+    }
+    fab.addEventListener('click', function () { Sh().openRecord(null); });
     window.addEventListener('scroll', function () {
       var tb = document.querySelector('.topbar');
       if (tb) tb.classList.toggle('scrolled', window.scrollY > 4);
