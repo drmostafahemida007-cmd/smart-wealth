@@ -34,8 +34,10 @@ self.addEventListener('fetch', function (e) {
   if (url.origin !== location.origin) return;
 
   // الشبكة الأول (عشان أي تعديل يوصل فورًا)، والكاش لو مفيش نت
+  // no-store على الصفحة نفسها عشان كاش المتصفح ما يخليش نسخة قديمة
+  var opts = req.mode === 'navigate' ? { cache: 'no-store' } : undefined;
   e.respondWith(
-    fetch(req).then(function (res) {
+    fetch(req, opts).then(function (res) {
       if (res && res.status === 200) {
         var copy = res.clone();
         caches.open(CACHE).then(function (c) { c.put(req, copy); });
